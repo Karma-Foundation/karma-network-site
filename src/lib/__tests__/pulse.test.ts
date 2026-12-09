@@ -62,12 +62,21 @@ describe("public pulse", () => {
 
   it("counts transactions only for blocks the page fully covers", () => {
     const p = shapePulse(raw());
-    expect(p.blocks.map((b) => [b.height, b.tx, b.signatures])).toEqual([[101, 2, 4], [100, 1, 4], [99, 0, 4]]);
+    expect(p.blocks.map((b) => [b.height, b.tx, b.signatures])).toEqual([[101, 2, 3], [100, 1, 3], [99, 0, 3]]);
     expect(p.blocks[0]?.hash).toBe("980a8c9a…5d79");
   });
 
-  it("orders signature delays from the block's scheduled time, earliest first", () => {
-    expect(shapePulse(raw()).signatureDelays).toEqual([0.5, 1.5, 3.7]);
+  it("names each runner by its number and times its signature from the block's scheduled time", () => {
+    expect(shapePulse(raw()).signers).toEqual([
+      { name: "Samsara", delay: null },
+      { name: "Merkle Moon", delay: 1.5 },
+      { name: "Quorum Queen", delay: 3.7 },
+      { name: "Default World", delay: null },
+    ]);
+  });
+
+  it("does not count the protocol seal as a runner signature", () => {
+    expect(shapePulse(raw()).blocks.every((b) => b.signatures === 3)).toBe(true);
   });
 
   it("drops event types it does not know", () => {
