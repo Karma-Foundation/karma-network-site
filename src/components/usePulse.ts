@@ -42,15 +42,22 @@ export function usePulse(initial: Pulse | null): Pulse | null {
   return pulse;
 }
 
-/** Re-renders every second, for countdowns and "x min ago". */
-export function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
+/**
+ * The current time, re-read every second for countdowns and "x min ago". It is null until the
+ * page runs in the browser, so the server and the first browser render print the same text.
+ */
+export function useNow(): number | null {
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
+    const first = setTimeout(() => setNow(Date.now()), 0);
     const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
   }, []);
   return now;
 }
 
 /** Late when no block arrived within one interval plus the grace period. */
-export const isLate = (p: Pulse, now: number) => (now - Date.parse(p.sealedAt)) / 1000 > p.intervalSeconds + p.graceSeconds;
+export const isLate = (p: Pulse, now: number | null) => now !== null && (now - Date.parse(p.sealedAt)) / 1000 > p.intervalSeconds + p.graceSeconds;
