@@ -2,6 +2,9 @@ import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Libre_Caslon_Text } from "next/font/google";
 import Link from "next/link";
 import { Nav } from "@/components/Nav";
+import { PublicHeader } from "@/components/PublicHeader";
+import { isTeam } from "@/lib/access-server";
+import { getPulse } from "@/lib/pulse";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { currentHeight, showDummyBanner } from "@/lib/ledger";
 import { BANNER_TEXT } from "@/lib/site";
@@ -22,6 +25,8 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, view
 const THEME_SCRIPT = `try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}`;
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // The public sees only the homepage, so it gets the homepage's own header and a short footer.
+  if (!(await isTeam())) return <PublicShell>{children}</PublicShell>;
   const height = await currentHeight();
   return (
     <html lang="en" className={`${serif.variable} ${sans.variable} ${mono.variable}`} suppressHydrationWarning>
@@ -50,6 +55,35 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <Link href="/documents">Contact</Link>
               <Link href="/documents">Ledger API</Link>
               <Link href="/status">Status</Link>
+              <ThemeToggle />
+            </div>
+          </div>
+        </footer>
+      </body>
+    </html>
+  );
+}
+
+async function PublicShell({ children }: { children: React.ReactNode }) {
+  const pulse = await getPulse().catch(() => null);
+  return (
+    <html lang="en" className={`${serif.variable} ${sans.variable} ${mono.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
+      <body>
+        <PublicHeader initial={pulse} />
+        <main>{children}</main>
+        <footer className="footer">
+          <div className="wrap">
+            <div className="about">
+              <div className="brandline">Karma Network</div>
+              <div>
+                This site publishes information about the Karma protocol and its ledger. It does not sell, offer or promote any asset, and nothing on it is financial advice. Figures are read live from the ledger.
+              </div>
+            </div>
+            <div className="flinks">
+              <a href="https://karmaterminal.com">karmaterminal.com</a>
               <ThemeToggle />
             </div>
           </div>
