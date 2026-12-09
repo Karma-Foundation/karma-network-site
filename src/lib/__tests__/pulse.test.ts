@@ -75,6 +75,28 @@ describe("public pulse", () => {
     ]);
   });
 
+  it("names each validator and lights it when its machine signed one of the last blocks", () => {
+    const r = raw();
+    const validators = {
+      data: [
+        { signer_id: "foundation-1", public_key: "a2V5", last_signed_block: 101 },
+        { signer_id: "foundation-2", public_key: "a2V5", last_signed_block: 99 },
+        { signer_id: "foundation-3", public_key: "a2V5", last_signed_block: 90 },
+        { signer_id: "foundation-3", public_key: "b2V5", last_signed_block: 100 },
+        { signer_id: "foundation-4", public_key: "a2V5", last_signed_block: 98 },
+      ],
+    };
+    const p = shapePulse({ ...r, validators });
+    expect(p.validators.list).toEqual([
+      { name: "Ripple", active: true },
+      { name: "Artisimo", active: true },
+      { name: "Mecenas", active: true },
+      { name: "Thank You Node", active: false },
+    ]);
+    expect(p.validators.active).toBe(3);
+    expect(JSON.stringify(p)).not.toContain("foundation");
+  });
+
   it("does not count the protocol seal as a runner signature", () => {
     expect(shapePulse(raw()).blocks.every((b) => b.signatures === 3)).toBe(true);
   });

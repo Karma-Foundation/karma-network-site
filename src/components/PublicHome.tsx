@@ -10,7 +10,8 @@ const WALLET_URL = "https://t.me/karma_network_bot";
 const ABOUT_URL = "https://karmaterminal.com";
 const MAX_SUPPLY = 800_000_000;
 
-function ago(iso: string, now: number): string {
+function ago(iso: string, now: number | null): string {
+  if (now === null) return "";
   const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
   if (s < 60) return `${s}s ago`;
   const m = Math.floor(s / 60);
@@ -73,14 +74,15 @@ function FeedLine({ e }: { e: PulseEvent }) {
   }
 }
 
-function Slots({ labels, lit, delays }: { labels: string[]; lit: boolean[]; delays?: (number | null)[] }) {
+function Slots({ names, role, lit, delays }: { names: string[]; role: string; lit: boolean[]; delays?: (number | null)[] }) {
   return (
     <div className="ph-slots">
-      {labels.map((l, i) => (
-        <div key={l} className={`ph-slot${lit[i] ? " on" : ""}`}>
+      {names.map((n, i) => (
+        <div key={`${role}${i}`} className={`ph-slot${lit[i] ? " on" : ""}`}>
           <i className="ph-dot" aria-hidden="true" />
-          {l}
-          <span className="ph-t mono">{lit[i] && delays?.[i] !== undefined ? `+${delays[i]!.toFixed(1)}s` : " "}</span>
+          <span className="ph-name">{n}</span>
+          <span className="ph-t mono">{role} {i + 1}</span>
+          {delays && <span className="ph-t mono">{lit[i] && typeof delays[i] === "number" ? `+${delays[i]!.toFixed(1)}s` : "\u00a0"}</span>}
         </div>
       ))}
     </div>
@@ -112,8 +114,8 @@ export function PublicHome({ initial }: { initial: Pulse | null }) {
 
   const late = p ? isLate(p, now) : false;
   const next = p ? Date.parse(p.intendedAt) + p.intervalSeconds * 1000 : 0;
-  const left = p ? Math.max(0, Math.round((next - now) / 1000)) : 0;
-  const progress = p ? Math.min(100, 100 * (1 - left / p.intervalSeconds)) : 0;
+  const left = p && now !== null ? Math.max(0, Math.round((next - now) / 1000)) : null;
+  const progress = p && left !== null ? Math.min(100, 100 * (1 - left / p.intervalSeconds)) : 0;
   const signers = p?.signers.length ?? 4;
 
   return (
@@ -139,10 +141,10 @@ export function PublicHome({ initial }: { initial: Pulse | null }) {
               <div>
                 <div className="ph-lab">Latest block</div>
                 <div key={bumped ?? "first"} className={`ph-height mono${bumped === p.height ? " bump" : ""}`}>{fmt(p.height)}</div>
-                <div className="muted mono ph-small">sealed {clock(p.sealedAt)} UTC · {ago(p.sealedAt, now)}</div>
+                <div className="muted mono ph-small">sealed {clock(p.sealedAt)} UTC{now === null ? "" : ` · ${ago(p.sealedAt, now)}`}</div>
                 <div className="ph-next">
-                  <span>Next block in <b className="mono">{left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "0:00"}</b></span>
-                  <span className="mono">{left ? "" : "sealing…"}</span>
+                  <span>Next block in <b className="mono">{left === null ? "-:--" : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`}</b></span>
+                  <span className="mono">{left === 0 ? "sealing…" : ""}</span>
                 </div>
                 <div className="ph-bar"><i style={{ width: `${progress.toFixed(2)}%` }} /></div>
                 <div className="ph-health">
@@ -159,7 +161,7 @@ export function PublicHome({ initial }: { initial: Pulse | null }) {
                     <span>Consensus on block <span className="mono">{fmt(p.height)}</span></span>
                     <span className={`ph-final${p.finalized && lit.filter(Boolean).length >= Math.min(2, p.signers.filter((x) => x.delay !== null).length) ? " on" : ""}`}>✓ Finalized</span>
                   </h3>
-                  <Slots labels={p.signers.map((x) => x.name)} lit={lit} delays={p.signers.map((x) => x.delay)} />
+                  <Slots names={p.signers.map((x) => x.name)} role="Runner" lit={lit} delays={p.signers.map((x) => x.delay)} />
                   <div className="muted ph-cap">Each runner lights up when its signature arrives.</div>
                 </div>
                 <div className="ph-cons">
@@ -167,7 +169,7 @@ export function PublicHome({ initial }: { initial: Pulse | null }) {
                     <span>Validators</span>
                     <span className="muted mono ph-small">{fmt(p.validators.blocksKept)} blocks kept</span>
                   </h3>
-                  <Slots labels={Array.from({ length: p.validators.total }, (_, i) => `Validator ${i + 1}`)} lit={Array.from({ length: p.validators.total }, (_, i) => i < p.validators.active)} />
+                  <Slots names={p.validators.list.map((v) => v.name)} role="Validator" lit={p.validators.list.map((v) => v.active)} />
                   <div className="muted ph-cap">Independent re-checks: each validator recomputes every block and keeps a copy.</div>
                 </div>
               </div>
@@ -192,7 +194,7 @@ export function PublicHome({ initial }: { initial: Pulse | null }) {
               <ul className="ph-feed">
                 {p.events.length ? (
                   p.events.map((e) => (
-                    <li key={`${e.kind}${e.at}${e.height ?? ""}${e.amount ?? ""}`} className={now - Date.parse(e.at) < 15_000 ? "ph-new" : undefined}>
+                    <li key={`${e.kind}${e.at}${e.height ?? ""}${e.amount ?? ""}`} className={now !== null && now - Date.parse(e.at) < 15_000 ? "ph-new" : undefined}>
                       <i className={`ph-ic${e.kind === "block" ? " blk" : ""}`} aria-hidden="true" />
                       <FeedLine e={e} />
                       <span className="ph-when">{ago(e.at, now)}</span>
@@ -222,7 +224,7 @@ export function PublicHome({ initial }: { initial: Pulse | null }) {
                   {p.blocks.map((b, i) => (
                     <tr key={b.height} className={i === 0 && bumped === b.height ? "ph-new" : undefined}>
                       <td className="mono"><b>{fmt(b.height)}</b></td>
-                      <td><span className="mono">{clock(b.sealedAt)}</span> <span className="muted ph-hide-s">UTC · </span><span className="muted">{ago(b.sealedAt, now)}</span></td>
+                      <td><span className="mono">{clock(b.sealedAt)}</span> <span className="muted ph-hide-s">UTC{now === null ? "" : " · "}</span><span className="muted">{ago(b.sealedAt, now)}</span></td>
                       <td className="mono num">{b.tx ?? "-"}</td>
                       <td>
                         <span className="ph-sig" aria-label={`${b.signatures} of ${signers} signatures`}>

@@ -25,7 +25,8 @@ export type Pulse = {
   signers: { name: string; delay: number | null }[];
   finalized: boolean;
   runners: { total: number; active: number; uptimePct: number | null };
-  validators: { total: number; active: number; blocksKept: number };
+  /** The validators, in fixed order; active when that machine signed one of the last few blocks. */
+  validators: { total: number; active: number; blocksKept: number; list: { name: string; active: boolean }[] };
   wallets: number;
   kreators: number;
   transactions: number;
@@ -49,6 +50,9 @@ const ms = (iso: string) => Date.parse(iso);
  * runner n is always shown under the same name. The block's own protocol seal is not a runner.
  */
 export const RUNNER_NAMES = ["Samsara", "Merkle Moon", "Quorum Queen", "Default World"];
+export const VALIDATOR_NAMES = ["Ripple", "Artisimo", "Mecenas", "Thank You Node"];
+/** A validator counts as active when it signed one of this many latest blocks (quorum lets one runner sit a block out). */
+export const VALIDATOR_RECENT_BLOCKS = 3;
 const runnerIndex = (signerId: string): number | null => {
   const m = /^[a-z]+-(\d+)$/.exec(signerId);
   return m ? Number(m[1]) - 1 : null;
@@ -58,7 +62,7 @@ const runnerSignatures = (sigs: unknown[]) => sigs.map((x) => runnerIndex(str(ob
 const KINDS: Record<string, PulseEvent["kind"]> = { block_sealed: "block", stake: "stake", unstake: "unstake", transfer: "transfer", reward: "reward" };
 
 /** Raw chain answers in, the whitelisted pulse out. Pure, so it is tested without a network. */
-export function shapePulse(raw: { overview: unknown; blocks: unknown; transactions: unknown; latest: unknown; supply: unknown }): Pulse {
+export function shapePulse(raw: { overview: unknown; blocks: unknown; transactions: unknown; latest: unknown; supply: unknown; validators?: unknown }): Pulse {
   const o = obj(obj(raw.overview).data);
   const chain = obj(o.chain);
   const lb = obj(chain.latest_block);
@@ -106,6 +110,20 @@ export function shapePulse(raw: { overview: unknown; blocks: unknown; transactio
     .filter((e) => e.kind !== "other");
   if (listHeight > ovHeight && top) events.unshift({ kind: "block", amount: null, height: listHeight, tx: txOf(listHeight), at: sealedAt });
 
+  // Validators: one record per signing key; a machine may have several keys over time.
+  const lastSigned = new Map<number, number>();
+  for (const v of arr(obj(raw.validators).data).map(obj)) {
+    const i = runnerIndex(str(v.signer_id));
+    const b = num(v.last_signed_block);
+    if (i !== null && i >= 0 && b !== null) lastSigned.set(i, Math.max(lastSigned.get(i) ?? -1, b));
+  }
+  const vCount = Math.max(VALIDATOR_NAMES.length, num(val.total) ?? 0, ...[...lastSigned.keys()].map((i) => i + 1));
+  const vList = Array.from({ length: vCount }, (_, i) => ({
+    name: VALIDATOR_NAMES[i] ?? `Validator ${i + 1}`,
+    active: (lastSigned.get(i) ?? -Infinity) > height - VALIDATOR_RECENT_BLOCKS,
+  }));
+  const vKnown = lastSigned.size > 0;
+
   const wallets = obj(o.wallets);
   const sup = obj(obj(raw.supply).data);
   return {
@@ -117,7 +135,14 @@ export function shapePulse(raw: { overview: unknown; blocks: unknown; transactio
     signers,
     finalized: str(latestBlock.status) === "finalized",
     runners: { total: num(run.total) ?? 0, active: num(run.active) ?? 0, uptimePct: num(run.uptime_pct_3d) },
-    validators: { total: num(val.total) ?? 0, active: num(val.active) ?? 0, blocksKept: num(val.blocks_archived) ?? 0 },
+    validators: vKnown
+      ? { total: vCount, active: vList.filter((v) => v.active).length, blocksKept: num(val.blocks_archived) ?? 0, list: vList }
+      : {
+          total: num(val.total) ?? 0,
+          active: num(val.active) ?? 0,
+          blocksKept: num(val.blocks_archived) ?? 0,
+          list: Array.from({ length: num(val.total) ?? 0 }, (_, i) => ({ name: VALIDATOR_NAMES[i] ?? `Validator ${i + 1}`, active: i < (num(val.active) ?? 0) })),
+        },
     wallets: num(wallets.total) ?? 0,
     kreators: num(wallets.kreators) ?? 0,
     transactions: num(obj(o.transactions).all_time) ?? 0,
@@ -136,11 +161,11 @@ async function read(path: string): Promise<unknown> {
 let cached: { at: number; value: Promise<Pulse> } | null = null;
 
 async function load(): Promise<Pulse> {
-  const [overview, blocks, transactions, supply] = await Promise.all([read("/network/overview"), read("/blocks?limit=8"), read("/transactions?limit=200"), read("/supply").catch(() => null)]);
+  const [overview, blocks, transactions, supply, validators] = await Promise.all([read("/network/overview"), read("/blocks?limit=8"), read("/transactions?limit=200"), read("/supply").catch(() => null), read("/validators").catch(() => null)]);
   const first = obj(arr(obj(blocks).data)[0]);
   const h = num(first.block_number) ?? num(obj(obj(obj(obj(overview).data).chain).latest_block).height);
   const latest = h === null ? null : await read(`/blocks/${h}`).catch(() => null);
-  return shapePulse({ overview, blocks, transactions, latest, supply });
+  return shapePulse({ overview, blocks, transactions, latest, supply, validators });
 }
 
 /** The pulse, shared by every caller for PULSE_TTL_MS. A failed read is not cached. */
