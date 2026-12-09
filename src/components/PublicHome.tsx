@@ -37,17 +37,19 @@ function Rolling({ value }: { value: number }) {
   return <>{fmt(shown)}</>;
 }
 
-/** Lights the runner boxes one by one, in the order the signatures arrived, for each new block. */
-function useSignatureReplay(height: number | null, delays: number[]): number {
-  const [lit, setLit] = useState(delays.length);
+/** Lights each runner's box at the moment its signature arrived, replayed for each new block. */
+function useSignatureReplay(height: number | null, delays: (number | null)[]): boolean[] {
+  const [lit, setLit] = useState<boolean[]>(delays.map((d) => d !== null));
   // Keyed on the block and its delays, not the array: every refresh brings a new array with
   // the same content, and that must not cancel a replay halfway.
   const key = `${height}:${delays.join(",")}`;
   useEffect(() => {
-    const ds = key.split(":")[1] ? key.split(":")[1]!.split(",").map(Number) : [];
+    const ds = (key.split(":")[1] ?? "").split(",").map((d) => (d === "" ? null : Number(d)));
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const ids = [setTimeout(() => setLit(calm ? ds.length : 0), 0)];
-    if (!calm) ds.forEach((d, i) => ids.push(setTimeout(() => setLit(i + 1), 300 + Math.min(d, 6) * 450)));
+    const ids = [setTimeout(() => setLit(ds.map((d) => calm && d !== null)), 0)];
+    if (!calm) ds.forEach((d, i) => {
+      if (d !== null) ids.push(setTimeout(() => setLit((l) => l.map((v, k) => v || k === i)), 300 + Math.min(d, 6) * 450));
+    });
     return () => ids.forEach(clearTimeout);
   }, [key]);
   return lit;
@@ -71,7 +73,7 @@ function FeedLine({ e }: { e: PulseEvent }) {
   }
 }
 
-function Slots({ labels, lit, delays }: { labels: string[]; lit: boolean[]; delays?: number[] }) {
+function Slots({ labels, lit, delays }: { labels: string[]; lit: boolean[]; delays?: (number | null)[] }) {
   return (
     <div className="ph-slots">
       {labels.map((l, i) => (
@@ -97,7 +99,7 @@ const RESTRICTED: [string, string][] = [
 export function PublicHome({ initial }: { initial: Pulse | null }) {
   const p = usePulse(initial);
   const now = useNow();
-  const lit = useSignatureReplay(p?.height ?? null, p?.signatureDelays ?? []);
+  const lit = useSignatureReplay(p?.height ?? null, (p?.signers ?? []).map((x) => x.delay));
 
   // Flash the newest block when it arrives.
   const lastHeight = useRef(p?.height ?? null);
@@ -112,7 +114,7 @@ export function PublicHome({ initial }: { initial: Pulse | null }) {
   const next = p ? Date.parse(p.intendedAt) + p.intervalSeconds * 1000 : 0;
   const left = p ? Math.max(0, Math.round((next - now) / 1000)) : 0;
   const progress = p ? Math.min(100, 100 * (1 - left / p.intervalSeconds)) : 0;
-  const signers = Math.max(p?.signersTotal ?? 4, p?.signatureDelays.length ?? 0);
+  const signers = p?.signers.length ?? 4;
 
   return (
     <div className="wrap page ph">
@@ -155,10 +157,10 @@ export function PublicHome({ initial }: { initial: Pulse | null }) {
                 <div className="ph-cons">
                   <h3>
                     <span>Consensus on block <span className="mono">{fmt(p.height)}</span></span>
-                    <span className={`ph-final${p.finalized && lit >= Math.min(2, p.signatureDelays.length) ? " on" : ""}`}>✓ Finalized</span>
+                    <span className={`ph-final${p.finalized && lit.filter(Boolean).length >= Math.min(2, p.signers.filter((x) => x.delay !== null).length) ? " on" : ""}`}>✓ Finalized</span>
                   </h3>
-                  <Slots labels={Array.from({ length: signers }, (_, i) => `Runner ${i + 1}`)} lit={Array.from({ length: signers }, (_, i) => i < lit)} delays={p.signatureDelays} />
-                  <div className="muted ph-cap">Runner signatures, in the order they arrived.</div>
+                  <Slots labels={p.signers.map((x) => x.name)} lit={lit} delays={p.signers.map((x) => x.delay)} />
+                  <div className="muted ph-cap">Each runner lights up when its signature arrives.</div>
                 </div>
                 <div className="ph-cons">
                   <h3>

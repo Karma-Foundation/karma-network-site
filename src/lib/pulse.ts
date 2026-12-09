@@ -21,9 +21,8 @@ export type Pulse = {
   intendedAt: string;
   intervalSeconds: number;
   graceSeconds: number;
-  /** Seconds after the block's scheduled time at which each runner signature arrived, earliest first. */
-  signatureDelays: number[];
-  signersTotal: number;
+  /** The runners, in fixed order, each with the seconds after the block's scheduled time at which its signature arrived (null: not signed). */
+  signers: { name: string; delay: number | null }[];
   finalized: boolean;
   runners: { total: number; active: number; uptimePct: number | null };
   validators: { total: number; active: number; blocksKept: number };
@@ -44,6 +43,17 @@ const num = (x: unknown): number | null => {
 const str = (x: unknown): string => (typeof x === "string" ? x : "");
 const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
 const ms = (iso: string) => Date.parse(iso);
+
+/*
+ * The runners' public names. The chain signs as "<kind>-<n>"; only the number is used here, so
+ * runner n is always shown under the same name. The block's own protocol seal is not a runner.
+ */
+export const RUNNER_NAMES = ["Samsara", "Merkle Moon", "Quorum Queen", "Default World"];
+const runnerIndex = (signerId: string): number | null => {
+  const m = /^[a-z]+-(\d+)$/.exec(signerId);
+  return m ? Number(m[1]) - 1 : null;
+};
+const runnerSignatures = (sigs: unknown[]) => sigs.map((x) => runnerIndex(str(obj(x).signer_id))).filter((i): i is number => i !== null);
 
 const KINDS: Record<string, PulseEvent["kind"]> = { block_sealed: "block", stake: "stake", unstake: "unstake", transfer: "transfer", reward: "reward" };
 
@@ -75,17 +85,20 @@ export function shapePulse(raw: { overview: unknown; blocks: unknown; transactio
   const blocks: PulseBlock[] = blocksIn.slice(0, 8).map((b) => {
     const n = num(b.block_number) ?? 0;
     const hash = str(b.block_hash);
-    return { height: n, sealedAt: str(b.created_at), tx: txOf(n), signatures: arr(b.signatures).length, hash: hash ? `${hash.slice(0, 8)}…${hash.slice(-4)}` : "" };
+    return { height: n, sealedAt: str(b.created_at), tx: txOf(n), signatures: runnerSignatures(arr(b.signatures)).length, hash: hash ? `${hash.slice(0, 8)}…${hash.slice(-4)}` : "" };
   });
 
   const latest = obj(obj(raw.latest).data);
   const latestBlock = obj(latest.block);
   const base = ms(str(latestBlock.intended_time) || str(latestBlock.created_at));
-  const signatureDelays = arr(latest.signatures)
-    .map((s) => (ms(str(obj(s).created_at)) - base) / 1000)
-    .filter((d) => Number.isFinite(d))
-    .map((d) => Math.max(0, Math.round(d * 10) / 10))
-    .sort((a, b) => a - b);
+  const delays = new Map<number, number>();
+  for (const x of arr(latest.signatures)) {
+    const i = runnerIndex(str(obj(x).signer_id));
+    const d = (ms(str(obj(x).created_at)) - base) / 1000;
+    if (i !== null && i >= 0 && Number.isFinite(d)) delays.set(i, Math.max(0, Math.round(d * 10) / 10));
+  }
+  const count = Math.max(RUNNER_NAMES.length, num(run.total) ?? 0, ...[...delays.keys()].map((i) => i + 1));
+  const signers = Array.from({ length: count }, (_, i) => ({ name: RUNNER_NAMES[i] ?? `Runner ${i + 1}`, delay: delays.get(i) ?? null }));
 
   const events: PulseEvent[] = arr(obj(o.recent_events).items)
     .map(obj)
@@ -101,8 +114,7 @@ export function shapePulse(raw: { overview: unknown; blocks: unknown; transactio
     intendedAt,
     intervalSeconds: num(chain.block_interval_seconds) ?? 600,
     graceSeconds: num(chain.status_grace_seconds) ?? 90,
-    signatureDelays,
-    signersTotal: num(lb.signers_total) ?? Math.max(signatureDelays.length, 4),
+    signers,
     finalized: str(latestBlock.status) === "finalized",
     runners: { total: num(run.total) ?? 0, active: num(run.active) ?? 0, uptimePct: num(run.uptime_pct_3d) },
     validators: { total: num(val.total) ?? 0, active: num(val.active) ?? 0, blocksKept: num(val.blocks_archived) ?? 0 },
