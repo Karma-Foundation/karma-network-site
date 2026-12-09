@@ -1,8 +1,13 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { ACCESS_HEADER, PUBLIC_PATHS, SIGNIN_PATH } from "./lib/access";
 
 /*
- * Whole-site password gate (HTTP Basic auth), on whenever SITE_PASSWORD is set.
+ * Password gate (HTTP Basic auth), on whenever SITE_PASSWORD is set.
+ *
+ * The homepage is open to everyone. Every other page is a restricted area: a visitor without
+ * the password sees the "still restricted" page instead (no browser password box), and the
+ * team signs in once at SIGNIN_PATH, after which the browser sends the password on every page.
  *
  * The password lives ONLY in the host's environment. This repo is public, so it must never
  * be committed, not even as a hash. Any username is accepted; only the password is checked.
@@ -41,25 +46,45 @@ function requestHost(req: NextRequest): string {
   return raw.split(",")[0].trim().toLowerCase().replace(/:\d+$/, "");
 }
 
-export function proxy(req: NextRequest) {
-  if (reviewHosts().has(requestHost(req))) {
-    if (req.nextUrl.pathname === "/robots.txt") {
-      return new NextResponse("User-agent: *\nAllow: /\n", { headers: { "Content-Type": "text/plain", "X-Robots-Tag": "noindex, nofollow" } });
-    }
-    const res = NextResponse.next();
-    res.headers.set("X-Robots-Tag", "noindex, nofollow");
-    return res;
-  }
-  const expected = process.env.SITE_PASSWORD;
-  if (!expected) return NextResponse.next();
-  const given = passwordFrom(req.headers.get("authorization"));
-  // Compare digests so the comparison is constant-time whatever the lengths.
-  if (given !== null && timingSafeEqual(digest(given), digest(expected))) return NextResponse.next();
+/** Pass the request on, with the access header set by us and never by the browser. */
+function pass(req: NextRequest, team: boolean, rewriteTo?: string) {
+  const headers = new Headers(req.headers);
+  headers.set(ACCESS_HEADER, team ? "team" : "public");
+  const res = rewriteTo ? NextResponse.rewrite(new URL(rewriteTo, req.url), { request: { headers } }) : NextResponse.next({ request: { headers } });
+  if (!team) res.headers.set("Vary", "Authorization");
+  return res;
+}
+
+function challenge() {
   return new NextResponse("Password required.", {
     status: 401,
     headers: { "WWW-Authenticate": 'Basic realm="Karma Network", charset="UTF-8"', "Cache-Control": "no-store", "X-Robots-Tag": "noindex" },
   });
 }
 
-// Everything is gated except the hashed build assets, which hold no content.
+export function proxy(req: NextRequest) {
+  const path = req.nextUrl.pathname;
+  if (reviewHosts().has(requestHost(req))) {
+    if (path === "/robots.txt") {
+      return new NextResponse("User-agent: *\nAllow: /\n", { headers: { "Content-Type": "text/plain", "X-Robots-Tag": "noindex, nofollow" } });
+    }
+    const res = path === SIGNIN_PATH ? NextResponse.redirect(new URL("/", req.url)) : pass(req, true);
+    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+    return res;
+  }
+  const expected = process.env.SITE_PASSWORD;
+  const given = passwordFrom(req.headers.get("authorization"));
+  // Compare digests so the comparison is constant-time whatever the lengths.
+  const team = !expected || (given !== null && timingSafeEqual(digest(given), digest(expected)));
+
+  if (path === SIGNIN_PATH) return team ? NextResponse.redirect(new URL("/", req.url)) : challenge();
+  if (team || PUBLIC_PATHS.has(path)) return pass(req, team);
+  // A restricted area: the API answers 401, a page shows the restricted notice.
+  if (path.startsWith("/api/")) return challenge();
+  const res = pass(req, false, "/restricted");
+  res.headers.set("X-Robots-Tag", "noindex");
+  return res;
+}
+
+// Everything passes through the gate except the hashed build assets, which hold no content.
 export const config = { matcher: ["/((?!_next/static|_next/image).*)"] };
