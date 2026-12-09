@@ -119,7 +119,7 @@ export function PublicHome({ initial }: { initial: Pulse | null }) {
       <section className="ph-hero">
         <div className="kicker">The Karma ledger</div>
         <h1>A rule-based ledger that issues and distributes Karma.</h1>
-        <p className="lede">Karma (к) is created by a fixed protocol, not by a company. A new block is sealed every ten minutes and signed before it counts. Everything below is read live from the ledger.</p>
+        <p className="lede">Karma (к) is created by a fixed protocol. A new block is sealed every ten minutes and signed before it counts. Everything below is read live from the ledger.</p>
         <div className="btns">
           <a className="btn primary" href={WALLET_URL}>Open the wallet ↗</a>
           <a className="btn" href={ABOUT_URL}>What is Karma ↗</a>
