@@ -19,7 +19,7 @@ export async function LiveHome() {
     <div className="wrap page">
       <div className="hero">
         <h1>A rule-based ledger that issues and distributes Karma.</h1>
-        <p className="lede" style={{ margin: "24px 0" }}>Karma (к) is created by a fixed protocol, not by a company. Every rule, every change to the rules and every block is published here, read directly from the ledger.</p>
+        <p className="lede" style={{ margin: "24px 0" }}>Karma (к) is created by a fixed protocol. Every rule, every change to the rules and every block is published here, read directly from the ledger.</p>
         <div className="btns">
           <Link className="btn primary" href="/protocol">Read the rules</Link>
           <Link className="btn" href="/ledger/blocks">Open the ledger</Link>
